@@ -139,7 +139,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           mkdir -p dist/release
-          "$BT/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$APK" | tee dist/release/APK_SIGNATURE.txt
+          "$BT/apksigner" verify --min-sdk-version 21 --verbose --print-certs "$APK" | tee dist/release/APK_SIGNATURE.txt
           grep -q 'Verified using v1 scheme (JAR signing): true' dist/release/APK_SIGNATURE.txt
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' dist/release/APK_SIGNATURE.txt
           "$BT/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
