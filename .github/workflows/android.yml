@@ -1,12 +1,24 @@
-name: Android TV + phone build
+name: Android TV + phone CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -26,6 +38,7 @@ jobs:
       - name: Static syntax and UI action wiring checks
         run: |
           bash -n scripts/fetch-mihomo.sh
+          bash -n scripts/prepare-preview-signing.sh
           python3 scripts/check-ui-wiring.py
       - name: Download and verify pinned libmihomo AAR
         run: bash scripts/fetch-mihomo.sh
@@ -47,7 +60,8 @@ jobs:
           name: KidsTubeTV-lint-report
           path: app/build/reports/lint-results-debug.html
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: KidsTubeTV-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

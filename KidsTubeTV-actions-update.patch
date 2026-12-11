@@ -1,0 +1,366 @@
+From 2f3ec15109fa8e992007efe6a31082303163ae0a Mon Sep 17 00:00:00 2001
+From: KidsTubeTV Refactor <dev@kidstubetv.local>
+Date: Fri, 11 Dec 2026 04:15:37 +0000
+Subject: [PATCH] ci: optimize GitHub Actions workflows and add one-click Build
+ & Publish Version workflow
+
+---
+ .github/release-requests/preview.txt  |   6 +-
+ .github/workflows/android.yml         |  18 ++-
+ .github/workflows/preview-release.yml | 157 +++++++++++---------------
+ .github/workflows/release.yml         |  32 ++++--
+ 4 files changed, 111 insertions(+), 102 deletions(-)
+
+diff --git a/.github/release-requests/preview.txt b/.github/release-requests/preview.txt
+index 4f15a66..5e017cd 100644
+--- a/.github/release-requests/preview.txt
++++ b/.github/release-requests/preview.txt
+@@ -1,3 +1,3 @@
+-0.3.0-beta.13
+-23
+-.preview.b13
++0.3.0-beta.14
++24
++.preview.b14
+diff --git a/.github/workflows/android.yml b/.github/workflows/android.yml
+index 7954ad7..8f57c07 100644
+--- a/.github/workflows/android.yml
++++ b/.github/workflows/android.yml
+@@ -1,12 +1,24 @@
+-name: Android TV + phone build
++name: Android TV + phone CI
+ on:
+   push:
+     branches: [main]
++    paths-ignore:
++      - 'docs/**'
++      - '*.md'
+   pull_request:
++    paths-ignore:
++      - 'docs/**'
++      - '*.md'
+   workflow_dispatch:
++
++concurrency:
++  group: android-ci-${{ github.ref }}
++  cancel-in-progress: true
++
+ jobs:
+   build:
+     runs-on: ubuntu-latest
++    timeout-minutes: 30
+     permissions:
+       contents: read
+     steps:
+@@ -26,6 +38,7 @@ jobs:
+       - name: Static syntax and UI action wiring checks
+         run: |
+           bash -n scripts/fetch-mihomo.sh
++          bash -n scripts/prepare-preview-signing.sh
+           python3 scripts/check-ui-wiring.py
+       - name: Download and verify pinned libmihomo AAR
+         run: bash scripts/fetch-mihomo.sh
+@@ -47,7 +60,8 @@ jobs:
+           name: KidsTubeTV-lint-report
+           path: app/build/reports/lint-results-debug.html
+           if-no-files-found: ignore
+-      - uses: actions/upload-artifact@v4
++      - name: Upload debug APK
++        uses: actions/upload-artifact@v4
+         with:
+           name: KidsTubeTV-debug-apk
+           path: app/build/outputs/apk/debug/app-debug.apk
+diff --git a/.github/workflows/preview-release.yml b/.github/workflows/preview-release.yml
+index d8e2e96..2a06f5e 100644
+--- a/.github/workflows/preview-release.yml
++++ b/.github/workflows/preview-release.yml
+@@ -3,25 +3,29 @@ on:
+   workflow_dispatch:
+     inputs:
+       version_name:
+-        description: 'Pre-release version (without v prefix)'
+-        required: true
+-        default: '0.3.0-beta.13'
++        description: 'Pre-release version without v prefix (leave blank to auto-bump next beta)'
++        required: false
++        default: ''
+       version_code:
+-        description: 'Increasing Android versionCode'
+-        required: true
+-        default: '23'
++        description: 'Increasing Android versionCode (leave blank to auto-compute)'
++        required: false
++        default: ''
+       preview_suffix:
+-        description: 'Isolated package suffix when no private preview signer is configured'
+-        required: true
+-        default: '.preview.b13'
+-  # Allow a vetted version request committed directly to main to publish a
+-  # preview even when GitHub Actions workflow_dispatch is not API-accessible.
++        description: 'Isolated package suffix when no private preview signer is configured (leave blank to auto-match beta)'
++        required: false
++        default: ''
+   push:
+     branches: [main]
+     paths:
+       - '.github/release-requests/preview.txt'
++
++concurrency:
++  group: preview-release
++  cancel-in-progress: false
++
+ permissions:
+   contents: write
++
+ jobs:
+   preview:
+     if: github.ref == 'refs/heads/main'
+@@ -41,7 +45,7 @@ jobs:
+           SDK_MANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+           yes | "$SDK_MANAGER" --licenses >/dev/null || true
+           "$SDK_MANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+-      - name: Validate preview version and prevent tag collision
++      - name: Resolve preview version and prevent tag collision
+         env:
+           INPUT_VERSION_NAME: ${{ inputs.version_name }}
+           INPUT_VERSION_CODE: ${{ inputs.version_code }}
+@@ -49,26 +53,64 @@ jobs:
+         shell: bash
+         run: |
+           set -euo pipefail
++          EXISTING_TAGS="$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '{print $2}' | sed 's#refs/tags/##')"
++
++          next_beta_num() {
++            local max=13
++            while IFS= read -r tag; do
++              if [[ "$tag" =~ ^v0\.3\.0-beta\.([0-9]+)$ ]]; then
++                local n="${BASH_REMATCH[1]}"
++                if (( n > max )); then max="$n"; fi
++              fi
++            done <<< "$EXISTING_TAGS"
++            echo $((max + 1))
++          }
++
+           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+             mapfile -t requested < .github/release-requests/preview.txt
+             [[ "${#requested[@]}" == 3 ]] || {
+               echo "::error::Preview request must contain exactly three lines."; exit 1;
+             }
+-            VERSION_NAME="${requested[0]}"
++            VERSION_NAME="${requested[0]#v}"
+             VERSION_CODE="${requested[1]}"
+             PREVIEW_SUFFIX="${requested[2]}"
+           else
+-            VERSION_NAME="$INPUT_VERSION_NAME"
++            NEXT_N="$(next_beta_num)"
++            VERSION_NAME="${INPUT_VERSION_NAME#v}"
++            if [[ -z "$VERSION_NAME" ]]; then
++              VERSION_NAME="0.3.0-beta.${NEXT_N}"
++            fi
+             VERSION_CODE="$INPUT_VERSION_CODE"
++            if [[ -z "$VERSION_CODE" ]]; then
++              VERSION_CODE="$((10 + NEXT_N))"
++              if (( VERSION_CODE < 24 )); then VERSION_CODE=24; fi
++            fi
+             PREVIEW_SUFFIX="$INPUT_PREVIEW_SUFFIX"
++            if [[ -z "$PREVIEW_SUFFIX" ]]; then
++              if [[ "$VERSION_NAME" =~ -beta\.([0-9]+)$ ]]; then
++                PREVIEW_SUFFIX=".preview.b${BASH_REMATCH[1]}"
++              else
++                PREVIEW_SUFFIX=".preview.b${NEXT_N}"
++              fi
++            fi
+           fi
+-          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || exit 1
+-          [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || exit 1
+-          [[ "$PREVIEW_SUFFIX" =~ ^\.preview\.b[1-9][0-9]*$ ]] || exit 1
+-          if git ls-remote --tags origin "refs/tags/v$VERSION_NAME" | grep -q .; then
+-            echo "::error::Release tag v$VERSION_NAME already exists; will not overwrite it."
++
++          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || {
++            echo "::error::Invalid preview version '$VERSION_NAME' (expected X.Y.Z-beta.N)."; exit 1;
++          }
++          [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || {
++            echo "::error::Invalid versionCode '$VERSION_CODE'."; exit 1;
++          }
++          [[ "$PREVIEW_SUFFIX" =~ ^\.preview\.b[1-9][0-9]*$ ]] || {
++            echo "::error::Invalid preview suffix '$PREVIEW_SUFFIX' (expected .preview.bN)."; exit 1;
++          }
++          if grep -Fxq "v$VERSION_NAME" <<< "$EXISTING_TAGS"; then
++            SUGGESTED="0.3.0-beta.$(next_beta_num)"
++            echo "::error::Release tag v$VERSION_NAME already exists; will not overwrite it. Try leaving version_name blank or using $SUGGESTED."
+             exit 1
+           fi
++
++          echo "Resolved preview release: v$VERSION_NAME (versionCode=$VERSION_CODE, fallbackSuffix=$PREVIEW_SUFFIX)"
+           echo "KIDSTUBE_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+           echo "KIDSTUBE_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+           echo "KIDSTUBE_PREVIEW_FALLBACK_SUFFIX=$PREVIEW_SUFFIX" >> "$GITHUB_ENV"
+@@ -120,6 +162,7 @@ jobs:
+           (cd dist/release && sha256sum "$NAME" > SHA256SUMS.txt)
+           {
+             echo "APK: $NAME"
++            echo "Version: ${KIDSTUBE_VERSION_NAME} (${KIDSTUBE_VERSION_CODE})"
+             echo "Application ID: $EXPECTED_PACKAGE"
+             echo "Signing: $KIDSTUBE_PREVIEW_SIGNING_MODE"
+             echo "Minimum Android: 9 (API 28)"
+@@ -127,82 +170,20 @@ jobs:
+             cat dist/release/SHA256SUMS.txt
+             grep '^Signer #1 certificate SHA-256 digest:' dist/release/APK_SIGNATURE.txt
+           } > dist/release/APK_INSTALL_INFO.txt
+-      - name: Write preview release notes
+-        run: |
+-          cat > dist/release/RELEASE_NOTES.md <<'EOF'
+-          # KidsTubeTV · Android TV / phone preview
+-
+-          This preview is built directly from the latest main branch with
+-          the pinned **oviron/libmihomo-android v0.3.13** core, not FlClash.
+-
+-          ## Functional audit and fixes in v0.3.0-beta.13
+-          - Audited primary Android TV and phone buttons against click handlers,
+-            navigation, persisted state and service calls; add a CI source-level
+-            UI wiring check and a detailed functional review document.
+-          - Strengthen playback: remote/phone manual play and seek now require
+-            matching approved YouTube IFrame video ID, active app VPN, visible
+-            activity and remaining screen-time budget.
+-          - Route all YouTube catalog candidates through one tested
+-            madeForKids + embeddable + parent allowlist/blocklist gate.
+-          - Fix TV remote leftward navigation within side-by-side settings panes.
+-          - Run periodic subscription due checks every 15 minutes while the
+-            app-only VPN remains connected; downloaded config applies on
+-            next VPN reconnect, never as unsafe live hot-reload.
+-          - Subscription no-save probe now validates the candidate using an
+-            isolated pinned Mihomo core, not only HTTP/YAML shape checks.
+-          - Add clear-API-Key action, allowing already linked Google OAuth to
+-            become the catalog credential source.
+-          - Verify parental session on sensitive settings/Google actions and
+-            avoid displaying raw OAuth exceptions in the UI.
+-          - Add regression tests for playback control, official YouTube video
+-            metadata admission, TV focus routing, periodic updater and
+-            privacy-preserving UI action links.
+-
+-          ## Verified and unverified
+-          - Android Lint, JVM tests, Kotlin compile, APK signing, Android 9+
+-            compatibility and ARMv7/ARM64 packaging are checked by CI.
+-          - TV WebView actual YouTube IFrame playback, private subscription
+-            service networking, OAuth on a real Google account and true
+-            child-age appropriateness are NOT proven by automated checks.
+-          - Does NOT download video from unofficial sources or bypass
+-            YouTube embedding restrictions.
+-          - Re-run parent PIN, channel/video approval, blacklists, search,
+-            content playback, VPN recovery and D-pad focus on target hardware.
+-
+-          ## Previously introduced
+-          - Redesigned parent settings for TV remotes and phone touch controls:
+-            overview, app network, YouTube, child content and parent security.
+-          - Unified the Google device-code login, node selector and diagnostics pages.
+-          - Separate, privacy-protected subscription URL editor with clipboard helpers.
+-          - App-only Android VPN allowlist; other apps are not routed through this VPN.
+-          - Safer subscription update races, bounded YouTube HTTP responses,
+-            Google auth state checks and stale async callback handling.
+-
+-          ## Installation
+-          - Supports Android 9+ (API 28); APK contains ARMv7 and ARM64 native libraries.
+-          - Check APK_INSTALL_INFO.txt for the precise package name and signing mode.
+-          - If private preview signing secrets are absent, this release uses a
+-            version-specific parallel install package rather than replacing the
+-            previous beta or a differently signed build.
+-          - Do not uninstall an older build until you've independently saved any
+-            configuration you need to keep; Android app data is not shared.
+-
+-          ## Verification scope
+-          - CI verifies Lint, JVM unit tests, APK signature, ABI list, alignment
+-            and SHA-256. Real-device VPN, Google OAuth and YouTube IFrame playback
+-            have **not** been fully verified on the target TV/phone.
+-          - An Android device generally permits only one active VPN at a time;
+-            the app-only traffic rule does not make two concurrent VPNs possible.
+-          EOF
++      - name: Upload preview artifacts
++        uses: actions/upload-artifact@v4
++        with:
++          name: KidsTubeTV-v${{ env.KIDSTUBE_VERSION_NAME }}-preview
++          path: dist/release/*
+       - name: Publish prerelease
+         uses: softprops/action-gh-release@v2
+         with:
+           tag_name: v${{ env.KIDSTUBE_VERSION_NAME }}
+           target_commitish: ${{ github.sha }}
+-          name: KidsTubeTV v${{ env.KIDSTUBE_VERSION_NAME }} — libmihomo preview
++          name: KidsTubeTV v${{ env.KIDSTUBE_VERSION_NAME }} — preview
+           prerelease: true
+           draft: false
+-          body_path: dist/release/RELEASE_NOTES.md
++          generate_release_notes: true
+           files: |
+             dist/release/*.apk
+             dist/release/SHA256SUMS.txt
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 79b5b51..f4f4a87 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -1,10 +1,16 @@
+-name: Signed KidsTubeTV release (libmihomo-android)
++name: Signed KidsTubeTV release (tag push)
+ on:
+   push:
+     tags:
+-      - 'v*'
++      - 'v[0-9]+.[0-9]+.[0-9]+*'
++
++concurrency:
++  group: signed-release-${{ github.ref }}
++  cancel-in-progress: false
++
+ permissions:
+   contents: write
++
+ jobs:
+   release:
+     runs-on: ubuntu-latest
+@@ -23,6 +29,8 @@ jobs:
+           M="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+           yes | "$M" --licenses >/dev/null || true
+           "$M" --install "platforms;android-36" "build-tools;36.0.0"
++      - name: Audit UI action handlers and child screening hooks
++        run: python3 scripts/check-ui-wiring.py
+       - name: Download and verify pinned libmihomo AAR
+         run: bash scripts/fetch-mihomo.sh
+       - name: Load private production signing key
+@@ -31,21 +39,27 @@ jobs:
+           KIDSTUBE_STORE_PASSWORD: ${{ secrets.KIDSTUBE_STORE_PASSWORD }}
+           KIDSTUBE_KEY_ALIAS: ${{ secrets.KIDSTUBE_KEY_ALIAS }}
+           KIDSTUBE_KEY_PASSWORD: ${{ secrets.KIDSTUBE_KEY_PASSWORD }}
++        shell: bash
+         run: |
+-          test -n "$KEYSTORE_BASE64" || exit 1
+-          test -n "$KIDSTUBE_STORE_PASSWORD" || exit 1
+-          test -n "$KIDSTUBE_KEY_ALIAS" || exit 1
+-          test -n "$KIDSTUBE_KEY_PASSWORD" || exit 1
++          set -euo pipefail
++          missing=()
++          [[ -n "$KEYSTORE_BASE64" ]] || missing+=(KIDSTUBE_KEYSTORE_BASE64)
++          [[ -n "$KIDSTUBE_STORE_PASSWORD" ]] || missing+=(KIDSTUBE_STORE_PASSWORD)
++          [[ -n "$KIDSTUBE_KEY_ALIAS" ]] || missing+=(KIDSTUBE_KEY_ALIAS)
++          [[ -n "$KIDSTUBE_KEY_PASSWORD" ]] || missing+=(KIDSTUBE_KEY_PASSWORD)
++          if (( ${#missing[@]} > 0 )); then
++            echo "::error::Missing production signing secrets: ${missing[*]}. Configure them in Settings -> Secrets -> Actions, or use the 'Build & Publish Version' workflow for automatic debug-signed fallback."
++            exit 1
++          fi
+           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kidstubetv-signing.jks"
+           chmod 600 "$RUNNER_TEMP/kidstubetv-signing.jks"
+           echo "KIDSTUBE_KEYSTORE_FILE=$RUNNER_TEMP/kidstubetv-signing.jks" >> "$GITHUB_ENV"
+           echo "KIDSTUBE_STORE_PASSWORD=$KIDSTUBE_STORE_PASSWORD" >> "$GITHUB_ENV"
+           echo "KIDSTUBE_KEY_ALIAS=$KIDSTUBE_KEY_ALIAS" >> "$GITHUB_ENV"
+           echo "KIDSTUBE_KEY_PASSWORD=$KIDSTUBE_KEY_PASSWORD" >> "$GITHUB_ENV"
++          echo "KIDSTUBE_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
++          echo "KIDSTUBE_VERSION_CODE=$((30 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+       - name: Test and assemble signed release
+-        env:
+-          KIDSTUBE_VERSION_NAME: ${{ github.ref_name }}
+-          KIDSTUBE_VERSION_CODE: ${{ github.run_number }}
+         run: gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+       - name: Verify signed Release, ABIs and SHA256
+         shell: bash
+-- 
+2.39.5
+
