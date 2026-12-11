@@ -1,6 +1,7 @@
 package dev.kidstubetv.ui
 
 import android.app.Activity
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -15,14 +16,14 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import dev.kidstubetv.data.KidVideo
 
 /**
- * One focusable, full-bleed featured video.
- * The background is artwork, the left scrim protects readable typography,
- * and there is only ONE remote action (OK to play).
+ * Full-bleed Midnight Cobalt Hero Card shared by TV and Phone.
+ * Single clear focus target with warm amber CTA pill and animated sky-blue halo.
  */
 object TvHeroCard {
     fun make(activity: Activity, video: KidVideo, section: String, play: () -> Unit): View {
         val compact = UiDevice.dimensions(activity).compactHero
-        val radius = TvUi.dp(activity, if (compact) 16 else 22).toFloat()
+        val radiusDp = if (compact) 18 else 24
+        val radius = TvUi.dp(activity, radiusDp).toFloat()
         val root = FrameLayout(activity).apply {
             isFocusable = true
             isClickable = true
@@ -30,30 +31,29 @@ object TvHeroCard {
             transitionName = "hero:${video.id}"
             clipChildren = false
             clipToPadding = false
-            background = TvUi.rounded(activity, 0xFF1C3640.toInt(), 22)
-            foreground = focusRing(activity, focused = false)
+            background = TvUi.rounded(activity, TvUi.surface, radiusDp)
+            foreground = focusRing(activity, radiusDp, focused = false)
             setOnClickListener { play() }
         }
         val picture = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = video.title
-            background = TvUi.rounded(activity, 0xFF2E504E.toInt(), 22)
+            background = TvUi.rounded(activity, TvUi.surfaceRaised, radiusDp)
             clipToOutline = true
         }
         root.addView(picture, FrameLayout.LayoutParams(-1, -1).apply {
-            setMargins(TvUi.dp(activity, 4), TvUi.dp(activity, 4),
-                TvUi.dp(activity, 4), TvUi.dp(activity, 4))
+            val inset = TvUi.dp(activity, 3)
+            setMargins(inset, inset, inset, inset)
         })
 
-        // Gradients avoid extra buttons and keep white titles legible on bright images.
         val scrim = View(activity).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
-                    0xF20E2028.toInt(),
-                    0xDA112B33.toInt(),
-                    0x7A17313B.toInt(),
-                    0x18131E2C.toInt(),
+                    0xF5090E1A.toInt(),
+                    0xDE0F172A.toInt(),
+                    0x7A152036.toInt(),
+                    0x14090E1A.toInt(),
                 )
             ).apply { cornerRadius = radius }
             isFocusable = false
@@ -63,44 +63,57 @@ object TvHeroCard {
         val copy = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(TvUi.dp(activity, if (compact) 18 else 42),
-                TvUi.dp(activity, if (compact) 12 else 26),
-                TvUi.dp(activity, if (compact) 16 else 10),
-                TvUi.dp(activity, if (compact) 12 else 26))
+            setPadding(
+                TvUi.dp(activity, if (compact) 20 else 44),
+                TvUi.dp(activity, if (compact) 16 else 28),
+                TvUi.dp(activity, if (compact) 18 else 16),
+                TvUi.dp(activity, if (compact) 16 else 28)
+            )
             isFocusable = false
         }
-        val eyebrow = TvUi.label(activity, "✦  " + section, if (compact) 13f else 18f, true)
-        copy.addView(eyebrow)
-        val title = TvUi.label(activity, video.title, if (compact) 23f else 35f).apply {
+        val eyebrow = TextView(activity).apply {
+            text = "✦  $section"
+            textSize = if (compact) 12f else 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(TvUi.accent)
+            background = TvUi.stroked(activity, 0x3338BDF8.toInt(), 0x6638BDF8.toInt(), 999, 1)
+            setPadding(TvUi.dp(activity, 12), TvUi.dp(activity, 4), TvUi.dp(activity, 12), TvUi.dp(activity, 4))
+        }
+        copy.addView(eyebrow, LinearLayout.LayoutParams(-2, -2).apply {
+            bottomMargin = TvUi.dp(activity, if (compact) 8 else 12)
+        })
+        val title = TvUi.label(activity, video.title, if (compact) 21f else 32f).apply {
             maxLines = if (compact) 2 else 3
             ellipsize = TextUtils.TruncateAt.END
             setTypeface(typeface, Typeface.BOLD)
+            setLineSpacing(0f, 1.08f)
         }
         copy.addView(title)
-        val channel = TvUi.label(activity, video.channelTitle, if (compact) 13f else 17f).apply {
-            setTextColor(0xFFD2DED9.toInt())
+        val channel = TvUi.label(activity, video.channelTitle, if (compact) 13f else 16f).apply {
+            setTextColor(TvUi.muted)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         copy.addView(channel)
-        TvUi.space(copy, activity, if (compact) 4 else 19)
-        val action = TvUi.label(activity,
-            if (UiDevice.isHandheld(activity)) "▶  轻触播放" else "▶  按确定播放",
-            if (compact) 15f else 20f).apply {
-            setTextColor(TvUi.warm)
+        TvUi.space(copy, activity, if (compact) 10 else 18)
+        val action = TextView(activity).apply {
+            text = if (UiDevice.isHandheld(activity)) "▶  轻触立即播放" else "▶  按确定键播放"
+            textSize = if (compact) 14f else 17f
+            setTextColor(TvUi.inkDark)
             setTypeface(typeface, Typeface.BOLD)
+            background = TvUi.rounded(activity, TvUi.warm, 14)
+            setPadding(TvUi.dp(activity, 18), TvUi.dp(activity, 10), TvUi.dp(activity, 18), TvUi.dp(activity, 10))
         }
-        copy.addView(action)
+        copy.addView(action, LinearLayout.LayoutParams(-2, -2))
         root.addView(copy, FrameLayout.LayoutParams(
-            if (UiDevice.isHandheld(activity)) -1 else TvUi.dp(activity, 535),
+            if (UiDevice.isHandheld(activity)) -1 else TvUi.dp(activity, 560),
             -1, Gravity.START or Gravity.CENTER_VERTICAL
         ))
 
-        root.setOnFocusChangeListener { _, focused ->
-            root.foreground = focusRing(activity, focused)
-            root.scaleX = if (focused) 1.008f else 1f
-            root.scaleY = if (focused) 1.008f else 1f
-            action.setTextColor(if (focused) 0xFFFFF4D9.toInt() else TvUi.warm)
+        root.setOnFocusChangeListener { v, focused ->
+            root.foreground = focusRing(activity, radiusDp, focused)
+            UiMotion.animateFocus(v, focused, 1.015f, 14)
+            action.background = TvUi.rounded(activity, if (focused) TvUi.warmFocused else TvUi.warm, 14)
         }
         val candidate = if (video.id.matches(Regex("[A-Za-z0-9_-]{11}"))) {
             "https://i.ytimg.com/vi/${video.id}/hqdefault.jpg"
@@ -118,13 +131,13 @@ object TvHeroCard {
         return root
     }
 
-    private fun focusRing(activity: Activity, focused: Boolean) =
+    private fun focusRing(activity: Activity, radiusDp: Int, focused: Boolean) =
         GradientDrawable().apply {
-            setColor(android.graphics.Color.TRANSPARENT)
-            cornerRadius = TvUi.dp(activity, 22).toFloat()
+            setColor(Color.TRANSPARENT)
+            cornerRadius = TvUi.dp(activity, radiusDp).toFloat()
             setStroke(
                 TvUi.dp(activity, if (focused) 4 else 1),
-                if (focused) TvUi.warm else 0xFF597C77.toInt()
+                if (focused) TvUi.accent else TvUi.border
             )
         }
 }

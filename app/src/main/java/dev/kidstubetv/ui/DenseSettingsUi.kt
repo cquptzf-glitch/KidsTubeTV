@@ -9,8 +9,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Approved V2 high-density settings: two functional panes on landscape TVs,
- * the same groups stacked on phones. No new activities for simple settings.
+ * Unified TV-style high-density settings layout for TV and Phone.
+ * Two functional panes on wide screens; cleanly stacked on narrow screens with identical visual tokens.
  */
 internal object DenseSettingsUi {
     private fun dp(context: Context, value: Int): Int = TvUi.dp(context, value)
@@ -19,23 +19,23 @@ internal object DenseSettingsUi {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(context, radius).toFloat()
-            setStroke(dp(context, 1), 0xFF35505A.toInt())
+            setStroke(dp(context, 1), TvUi.border)
         }
 
     fun intro(context: Context, parent: LinearLayout, headline: String, detail: String) {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
-            background = shape(context, 0xFF1D3540.toInt(), 13)
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+            background = shape(context, TvUi.bgElevated, 16)
         }
-        box.addView(TvUi.label(context, headline, 16f, true).apply {
+        box.addView(TvUi.label(context, headline, 17f, true).apply {
             setTypeface(typeface, Typeface.BOLD)
         })
         box.addView(TvUi.label(context, detail, 13f).apply {
             setTextColor(TvUi.muted)
         })
         parent.addView(box, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(context, 10)
+            bottomMargin = dp(context, 12)
         })
     }
 
@@ -46,29 +46,28 @@ internal object DenseSettingsUi {
         chunks.forEach { chunk ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-
             }
             chunk.forEachIndexed { i, (label, value) ->
                 val item = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(context, 12), dp(context, 8), dp(context, 10), dp(context, 8))
-                    background = shape(context, 0xFF192F3A.toInt(), 12)
+                    setPadding(dp(context, 14), dp(context, 10), dp(context, 12), dp(context, 10))
+                    background = shape(context, TvUi.surface, 14)
                 }
                 item.addView(TvUi.label(context, label, 12f).apply {
                     setTextColor(TvUi.muted)
                 })
                 val number = TvUi.label(context, value,
-                    if (handheld) 16f else 18f, true).apply {
+                    if (handheld) 16f else 19f, true).apply {
                     setTypeface(typeface, Typeface.BOLD)
                 }
                 outputs.add(number)
                 item.addView(number)
                 row.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (i != chunk.lastIndex) rightMargin = dp(context, 8)
+                    if (i != chunk.lastIndex) rightMargin = dp(context, 10)
                 })
             }
             parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(context, if (handheld) 7 else 11)
+                bottomMargin = dp(context, if (handheld) 8 else 12)
             })
         }
         return outputs
@@ -88,23 +87,22 @@ internal object DenseSettingsUi {
         )
         val container = LinearLayout(context).apply {
             orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-
         }
         val left = pane(context, leftTitle, leftHint).apply { tag = "settings-pane-left" }
         val right = pane(context, rightTitle, rightHint).apply { tag = "settings-pane-right" }
         if (horizontal) {
             container.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                rightMargin = dp(context, 10)
+                rightMargin = dp(context, 12)
             })
             container.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
         } else {
             container.addView(left, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(context, 10)
+                bottomMargin = dp(context, 12)
             })
             container.addView(right, LinearLayout.LayoutParams(-1, -2))
         }
         parent.addView(container, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(context, 12)
+            bottomMargin = dp(context, 14)
         })
         return left to right
     }
@@ -112,13 +110,14 @@ internal object DenseSettingsUi {
     private fun pane(context: Context, title: String, hint: String): LinearLayout {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 13), dp(context, 11), dp(context, 13), dp(context, 10))
-            background = shape(context, 0xFF172D39.toInt(), 14)
+            setPadding(dp(context, 15), dp(context, 13), dp(context, 15), dp(context, 12))
+            background = shape(context, TvUi.bgElevated, 16)
         }
         box.addView(TvUi.label(context, title, 17f, true).apply {
             setTypeface(typeface, Typeface.BOLD)
         })
         box.addView(TvUi.label(context, hint, 12f).apply { setTextColor(TvUi.muted) })
+        TvUi.space(box, context, 6)
         return box
     }
 
@@ -126,7 +125,7 @@ internal object DenseSettingsUi {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 3), dp(context, 5), dp(context, 3), dp(context, 5))
+            setPadding(dp(context, 4), dp(context, 6), dp(context, 4), dp(context, 6))
         }
         row.addView(TvUi.label(context, label, 14f).apply {
             setTypeface(typeface, Typeface.BOLD)

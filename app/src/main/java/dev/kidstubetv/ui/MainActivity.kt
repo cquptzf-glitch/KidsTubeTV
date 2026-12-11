@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bumptech.glide.Glide
@@ -207,8 +208,48 @@ class MainActivity : Activity() {
         }
         top.addView(refreshIndicator)
         top.addView(status)
+        val quickParentBtn = TvUi.pill(this, "⚙ 家长", false) { parentGate() }
+        top.addView(quickParentBtn, LinearLayout.LayoutParams(-2, TvUi.dp(this, 36)).apply {
+            leftMargin = TvUi.dp(this@MainActivity, 10)
+        })
         body.addView(top, LinearLayout.LayoutParams(-1, TvUi.dp(this,
-            if (screen.handheld) 53 else 49)))
+            if (screen.handheld) 58 else 56)))
+
+        // Unified TV-style top category pill bar for both TV and Phone.
+        val quickStripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            val pad = TvUi.dp(this@MainActivity, screen.horizontalPaddingDp)
+            setPadding(pad, TvUi.dp(this@MainActivity, 4), pad, TvUi.dp(this@MainActivity, 8))
+        }
+        val quickStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val pillButtons = mutableListOf<Pair<String, android.widget.Button>>()
+        fun highlightPill(activeKey: String) {
+            pillButtons.forEach { (k, b) -> TvUi.stylePill(b, k == activeKey) }
+        }
+        listOf(
+            Triple("home", "首页") { highlightPill("home"); loadDefault(force = true) },
+            Triple("songs", "英语儿歌") { highlightPill("songs"); loadCollection("songs", "英语儿歌") { YouTubeRepository(settings).categoryFeed("English nursery rhymes preschool") } },
+            Triple("animals", "动物世界") { highlightPill("animals"); loadCollection("animals", "动物世界") { YouTubeRepository(settings).categoryFeed("animals English learning children") } },
+            Triple("stories", "睡前故事") { highlightPill("stories"); loadCollection("stories", "睡前故事") { YouTubeRepository(settings).categoryFeed("bedtime English stories children") } },
+            Triple("channels", "我的频道") { highlightPill("channels"); showApprovedChannelPicker() },
+            Triple("favorites", "我的收藏") { highlightPill("favorites"); loadCollection("favorites", "我的收藏") { YouTubeRepository(settings).lookup(WatchHistory(this).favorites().toList()) } },
+            Triple("history", "最近观看") { highlightPill("history"); loadCollection("history", "最近观看") { YouTubeRepository(settings).lookup(WatchHistory(this).recentIds()) } }
+        ).forEachIndexed { idx, (key, label, action) ->
+            val btn = TvUi.pill(this, label, idx == 0) { action() }
+            pillButtons.add(key to btn)
+            quickStrip.addView(
+                btn,
+                LinearLayout.LayoutParams(-2, -2).apply {
+                    rightMargin = TvUi.dp(this@MainActivity, 8)
+                }
+            )
+        }
+        quickStripScroll.addView(quickStrip)
+        body.addView(quickStripScroll, LinearLayout.LayoutParams(-1, -2))
 
         scrolling = ScrollView(this).apply {
             isFillViewport = true
@@ -238,13 +279,13 @@ class MainActivity : Activity() {
             isFillViewport = true
             visibility = View.GONE
             elevation = TvUi.dp(this@MainActivity, 22).toFloat()
-            setBackgroundColor(0xFF152932.toInt())
+            setBackgroundColor(TvUi.bgElevated)
         }
         drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(TvUi.dp(this@MainActivity, 15), TvUi.dp(this@MainActivity, 20),
-                TvUi.dp(this@MainActivity, 15), TvUi.dp(this@MainActivity, 26))
-            setBackgroundColor(0xFF152932.toInt())
+            setPadding(TvUi.dp(this@MainActivity, 16), TvUi.dp(this@MainActivity, 22),
+                TvUi.dp(this@MainActivity, 16), TvUi.dp(this@MainActivity, 26))
+            setBackgroundColor(TvUi.bgElevated)
         }
         drawerHost.addView(drawer)
         frame.addView(drawerHost, FrameLayout.LayoutParams(
@@ -355,8 +396,7 @@ class MainActivity : Activity() {
         drawerFocus = currentFocus
         buildDrawer()
         drawerHost.scrollTo(0, 0)
-        dimmer.visibility = View.VISIBLE
-        drawerHost.visibility = View.VISIBLE
+        UiMotion.slideDrawerIn(drawerHost, dimmer)
         if (!screen.handheld) (drawer.getChildAt(2) ?: drawer).requestFocus()
         scheduleDrawerHide()
     }
@@ -368,11 +408,11 @@ class MainActivity : Activity() {
 
     private fun hideDrawer(restoreFocus: Boolean = true) {
         mainHandler.removeCallbacks(hideDrawerLater)
-        drawerHost.visibility = View.GONE
-        dimmer.visibility = View.GONE
-        if (restoreFocus) {
-            val target = drawerFocus
-            if (target != null && target.isAttachedToWindow) target.requestFocus()
+        UiMotion.slideDrawerOut(drawerHost, dimmer) {
+            if (restoreFocus) {
+                val target = drawerFocus
+                if (target != null && target.isAttachedToWindow) target.requestFocus()
+            }
         }
     }
 
@@ -470,6 +510,7 @@ class MainActivity : Activity() {
         if (!reuseOldView) {
             list.removeAllViews()
             list.addView(TvUi.label(this, "正在为你准备好看的视频…", 22f))
+            UiMotion.fadeInContent(list)
         }
         catalogTask = catalogExecutor.submit {
             if (Thread.currentThread().isInterrupted) return@submit

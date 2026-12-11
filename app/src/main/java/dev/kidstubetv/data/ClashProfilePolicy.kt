@@ -8,9 +8,9 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 /**
  * Turn an untrusted Clash/FlClash export into a safe app-only Mihomo profile.
  *
- * Desktop exports often expose mixed-port, allow-lan and an external controller.
- * KidsTubeTV owns an Android app-scoped TUN; inbound/listener ports are never
- * needed. Normalize these values rather than rejecting otherwise valid YAML.
+ * Desktop exports often expose mixed-port, allow-lan and an external controller,
+ * while minimal/Base64 subscriptions often omit the `dns:` section required by
+ * sing-tun DNS hijacking on Android. Normalize both safely.
  */
 object ClashProfilePolicy {
     private fun read(content: String): Map<*, *> {
@@ -48,10 +48,10 @@ object ClashProfilePolicy {
             copy[key] = value
         }
 
-        // Remove any desktop inbound/control APIs that would be inappropriate
-        // on a TV. No LAN-facing management or local proxy listener is needed.
+        // Disable desktop inbound/control listeners on TV; Android owns the app-only TUN.
         copy["allow-lan"] = false
         copy["bind-address"] = "127.0.0.1"
+        copy["ipv6"] = false
         for (key in listOf("port", "socks-port", "mixed-port", "redir-port", "tproxy-port")) {
             copy[key] = 0
         }
@@ -63,8 +63,10 @@ object ClashProfilePolicy {
             copy.remove(key)
         }
 
+        // Ensure Mihomo internal DNS is always enabled for sing-tun DNS hijacking.
+        copy["dns"] = normalizeDnsSection(copy["dns"] as? Map<*, *>)
+
         // Bare share lists exported as YAML do not route traffic automatically.
-        // Keep any existing provider/groups/rules exactly as supplied.
         val groups = copy["proxy-groups"] as? List<*>
         if (groups.isNullOrEmpty() && !nodes.isNullOrEmpty()) {
             val names = nodes.mapNotNull { (it as? Map<*, *>)?.get("name")?.toString() }
@@ -94,6 +96,48 @@ object ClashProfilePolicy {
             "安全处理后的 YAML 超过 4 MiB"
         }
         return output
+    }
+
+    private fun normalizeDnsSection(existing: Map<*, *>?): Map<String, Any?> {
+        val dns = linkedMapOf<String, Any?>()
+        if (existing != null) {
+            for ((k, v) in existing) {
+                if (k is String) dns[k] = v
+            }
+        }
+        // Always enable Mihomo DNS so sing-tun hijacked port 53 queries resolve cleanly.
+        dns["enable"] = true
+        dns["ipv6"] = false
+        dns.remove("listen")
+        if (dns["enhanced-mode"] !is String || (dns["enhanced-mode"] as String).isBlank()) {
+            dns["enhanced-mode"] = "fake-ip"
+        }
+        if (dns["enhanced-mode"] == "fake-ip" && dns["fake-ip-range"] == null) {
+            dns["fake-ip-range"] = "198.18.0.1/16"
+        }
+        val defaultNs = (dns["default-nameserver"] as? List<*>)?.mapNotNull { it?.toString()?.trim() }
+            ?.filter { it.isNotBlank() && !it.equals("system", ignoreCase = true) }
+            .orEmpty()
+        if (defaultNs.isEmpty()) {
+            dns["default-nameserver"] = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
+        }
+        val nameservers = (dns["nameserver"] as? List<*>)?.filterNotNull().orEmpty()
+        if (nameservers.isEmpty()) {
+            dns["nameserver"] = listOf(
+                "https://dns.alidns.com/dns-query",
+                "https://doh.pub/dns-query",
+                "223.5.5.5"
+            )
+            dns["fallback"] = listOf(
+                "https://dns.google/dns-query",
+                "https://1.1.1.1/dns-query"
+            )
+            dns["fallback-filter"] = mapOf(
+                "geoip" to false,
+                "ipcidr" to listOf("240.0.0.0/4")
+            )
+        }
+        return dns
     }
 
     fun validate(content: String) { normalize(content) }

@@ -20,7 +20,9 @@ import dev.kidstubetv.data.YouTubeRepository
 import dev.kidstubetv.data.ApiProbeErrorPolicy
 import dev.kidstubetv.proxy.ProxyNetworkHealth
 import dev.kidstubetv.proxy.ProxyStatus
+import dev.kidstubetv.proxy.CoreLogBuffer
 import dev.kidstubetv.proxy.GoogleEndpointProbe
+import dev.kidstubetv.proxy.SystemDnsResolver
 
 /**
  * Troubleshooting for real Android 9 televisions. No credentials, subscription
@@ -228,16 +230,28 @@ class DiagnosticsActivity : Activity() {
         appendLine("WebView: " + webViewVersion())
         appendLine("Mihomo 配置已导入: " + if (store.hasProfile) "是" else "否")
         appendLine("VPN: " + ProxyStatus.phase.name)
+        appendLine("TUN 协议栈 / IPv6接管: " + store.tunStack + " / " + if (store.ipv6GuardEnabled) "开启" else "关闭")
+        appendLine("同步宿主 DNS: " + SystemDnsResolver.resolve(this@DiagnosticsActivity).joinToString(", "))
         appendLine("VPN 阶段 / 最后状态: " + ProxyStatus.detail)
         appendLine("VPN HTTPS 检测: " + ProxyNetworkHealth.state.name)
         appendLine("探测地址状态: " + ProxyNetworkHealth.diagnostic)
         appendLine("Google / YouTube API 已配置: " + if (store.hasYouTubeAuth) "是" else "否")
         appendLine("YouTube API 凭据实测: " + credentialProbeResult)
         appendLine("家长白名单频道数: " + store.allowedChannels.size)
-        appendLine("注意: HTTPS 成功不等于 DNS/IPv6 不泄漏；需进一步真机测试。")
+        appendLine("注意: 仅 KidsTubeTV 走应用级 VPN，退出即关闭，不影响电视系统网络。")
+        val recentLogs = CoreLogBuffer.snapshot(12)
+        if (recentLogs.isNotEmpty()) {
+            appendLine("--- 最近脱敏内核日志 ---")
+            recentLogs.forEach { appendLine(it) }
+        }
     }
 
     private fun refresh() {
         if (::report.isInitialized) report.text = safeReport()
+    }
+
+    override fun finish() {
+        super.finish()
+        UiMotion.applyTransition(this)
     }
 }

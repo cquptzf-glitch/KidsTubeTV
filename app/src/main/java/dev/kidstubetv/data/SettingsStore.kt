@@ -73,6 +73,20 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("autoplay_next", true)
         set(v) { prefs.edit().putBoolean("autoplay_next", v).apply() }
 
+    /** Default gvisor userspace TUN stack avoids Android 9 TV kernel drops. */
+    var tunStack: String
+        get() = (prefs.getString("tun_stack", "gvisor") ?: "gvisor")
+            .takeIf { it in setOf("gvisor", "mixed", "system") } ?: "gvisor"
+        set(v) {
+            val clean = if (v in setOf("gvisor", "mixed", "system")) v else "gvisor"
+            prefs.edit().putString("tun_stack", clean).apply()
+        }
+
+    /** Capture IPv6 routes into TUN to prevent dual-stack Wi-Fi bypass timeouts. */
+    var ipv6GuardEnabled: Boolean
+        get() = prefs.getBoolean("ipv6_guard", true)
+        set(v) { prefs.edit().putBoolean("ipv6_guard", v).apply() }
+
     var dailyLimitMinutes: Int
         get() = prefs.getInt("daily_limit", 30).coerceIn(5, 180)
         set(v) { prefs.edit().putInt("daily_limit", v.coerceIn(5,180)).apply() }

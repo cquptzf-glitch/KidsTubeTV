@@ -22,6 +22,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import dev.kidstubetv.AppContainer
 import dev.kidstubetv.data.SettingsStore
 import dev.kidstubetv.data.WatchHistory
 import dev.kidstubetv.data.WatchTime
@@ -132,7 +133,7 @@ class PlayerActivity : Activity() {
             val pad = TvUi.dp(this@PlayerActivity, if (handheld) 8 else 22)
             setPadding(pad, TvUi.dp(this@PlayerActivity, if (handheld) 8 else 14),
                 pad, TvUi.dp(this@PlayerActivity, if (handheld) 8 else 14))
-            setBackgroundColor(0xEA142832.toInt())
+            setBackgroundColor(0xEB090E1A.toInt())
         }
         val previousButton = TvUi.button(this,
             if (handheld) "◀ 上一集" else "上一集") {
@@ -183,7 +184,7 @@ class PlayerActivity : Activity() {
             if (handheld) 15f else 19f).apply {
             setPadding(TvUi.dp(this@PlayerActivity, 24), TvUi.dp(this@PlayerActivity, 15),
                 TvUi.dp(this@PlayerActivity, 24), TvUi.dp(this@PlayerActivity, 15))
-            setBackgroundColor(0xD5142832.toInt())
+            setBackgroundColor(0xD8090E1A.toInt())
         }
         root.addView(videoTitle, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -192,7 +193,7 @@ class PlayerActivity : Activity() {
             setTextColor(TvUi.warm)
             setPadding(TvUi.dp(this@PlayerActivity, 25), TvUi.dp(this@PlayerActivity, 13),
                 TvUi.dp(this@PlayerActivity, 25), TvUi.dp(this@PlayerActivity, 13))
-            setBackgroundColor(0xF04C342C.toInt())
+            setBackgroundColor(0xF03F1D2E.toInt())
             visibility = View.GONE
             isFocusable = true
             setOnClickListener { finish() } // VPN permission must be requested by the launcher.
@@ -393,7 +394,7 @@ class PlayerActivity : Activity() {
         val request = ++requestSerial
         admissionPending = true
         videoTitle.text = "正在检查视频是否适合儿童…"
-        Thread({
+        AppContainer.ioExecutor.execute {
             val result = runCatching {
                 YouTubeRepository(settings).approveSingle(ids[newPosition])
             }
@@ -420,7 +421,7 @@ class PlayerActivity : Activity() {
                     player?.loadVideo(item.id, history.resumePosition(item.id))
                 }
             }
-        }, "kids-video-admission").start()
+        }
     }
 
     private fun cancelNext() {
@@ -597,5 +598,10 @@ class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_VIDEO_IDS = "video_ids"
         const val EXTRA_INDEX = "video_index"
+    }
+
+    override fun finish() {
+        super.finish()
+        UiMotion.applyTransition(this)
     }
 }

@@ -35,6 +35,18 @@ class YouTubeRepository(private val settings: SettingsStore) {
     }
 
     /**
+     * Category feed: searches YouTube under strict child screening first, then
+     * supplements from approved channels if global search returned too few matches.
+     */
+    fun categoryFeed(query: String): List<KidVideo> {
+        val direct = runCatching { search(query) }.getOrDefault(emptyList())
+        if (direct.size >= 4) return direct
+        val fallback = runCatching { homeFeed() }.getOrDefault(emptyList())
+        val seen = direct.map { it.id }.toHashSet()
+        return direct + fallback.filter { seen.add(it.id) }
+    }
+
+    /**
      * Fetch uploads from an approved channel through channels.list + playlistItems.list;
      * much cheaper than search.list and unlikely to return unrelated channels.
      */

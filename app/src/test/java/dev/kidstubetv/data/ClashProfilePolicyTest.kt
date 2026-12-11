@@ -8,7 +8,7 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class ClashProfilePolicyTest {
-    @Test fun acceptsFlClashDesktopExportsByDisablingAllInboundListeners() {
+    @Test fun acceptsFlClashDesktopExportsByDisablingAllInboundListenersAndInjectingDns() {
         val value = """
             mixed-port: 7890
             port: 7891
@@ -28,6 +28,11 @@ class ClashProfilePolicyTest {
         assertFalse(safe.contains("do-not-log-me"))
         assertTrue(safe.contains("proxy-groups:"))
         assertTrue(safe.contains("rules:"))
+        val root = Yaml().load<Map<String, Any>>(safe)
+        val dns = root["dns"] as Map<*, *>
+        assertEquals(true, dns["enable"])
+        assertEquals(false, dns["ipv6"])
+        assertEquals("fake-ip", dns["enhanced-mode"])
     }
 
     @Test fun retainsRulesAndGroupsForFullMihomoProfiles() {

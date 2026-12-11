@@ -6,12 +6,19 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import dev.kidstubetv.AppContainer
 import dev.kidstubetv.data.SettingsStore
 import dev.kidstubetv.ui.MainActivity
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android user-consented VPN. Only this package is routed into TUN; the rest of the
@@ -19,19 +26,31 @@ import dev.kidstubetv.ui.MainActivity
  */
 class KidsVpnService : VpnService() {
     private val sessions = VpnSessionGate()
+    private val consecutiveProtectFailures = AtomicInteger(0)
+
     private fun tunCallbacks(sessionId: Long) = object : NativeTunCallbacks {
         override fun protectSocket(fd: Int): Boolean {
             val success = this@KidsVpnService.protect(fd)
-            if (!success) main.post { fail("VPN_PROTECT_FAILED：内核套接字保护失败", sessionId) }
+            if (success) {
+                consecutiveProtectFailures.set(0)
+            } else {
+                // Go may close transient sockets while Control() runs; only fail the
+                // tunnel after repeated consecutive protect(fd) rejections.
+                val failures = consecutiveProtectFailures.incrementAndGet()
+                CoreLogBuffer.record("VPN", "protect(fd) returned false (#$failures)")
+                if (failures >= MAX_CONSECUTIVE_PROTECT_FAILURES) {
+                    main.post { fail("VPN_PROTECT_FAILED：内核套接字保护连续失败", sessionId) }
+                }
+            }
             return success
         }
         override fun resolverProcess(protocol: Int, source: String, target: String, uid: Int) = ""
-
     }
+
     private val core: NativeProxyCore = NativeCoreFactory.create()
     private val main = Handler(Looper.getMainLooper())
-    // The previous implementation updated subscriptions only once on VPN start,
-    // so a 6h/24h UI setting never fired during a long-running connection.
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     private val subscriptionPoll = object : Runnable {
         override fun run() {
             if (SubscriptionRefreshSchedule.shouldPoll(
@@ -46,7 +65,6 @@ class KidsVpnService : VpnService() {
     private var tunAttempted = false
     private var failed = false
 
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopNow()
@@ -54,9 +72,11 @@ class KidsVpnService : VpnService() {
                 val sessionId = sessions.start()
                 if (sessionId != null) {
                     failed = false
+                    consecutiveProtectFailures.set(0)
                     ProxyNetworkHealth.reset(this)
                     try {
                         ensureForeground()
+                        CoreLogBuffer.record("VPN", "Starting app-only Mihomo VPN session #$sessionId")
                         ProxyStatus.update(this, ProxyStatus.Phase.STARTING, "VPN_CORE_STARTING：正在加载代理配置")
                         startCoreAsync(sessionId)
                     } catch (_: Throwable) {
@@ -69,67 +89,114 @@ class KidsVpnService : VpnService() {
     }
 
     private fun startCoreAsync(sessionId: Long) {
-        Thread({
+        AppContainer.ioExecutor.execute {
             try {
                 val store = SettingsStore(applicationContext)
                 val profile = store.profileFile
                 require(profile.isFile) { "Missing Mihomo profile. Import in Parent Settings." }
-                // A stopped session may still finish its asynchronous SDK setup.
-                // Its callback must never establish a TUN for a later session.
-                if (!isCurrent(sessionId)) return@Thread
-                core.setup(applicationInfo.nativeLibraryDir,
-                    profile.parentFile!!.absolutePath, Build.VERSION.SDK_INT,
-                    store.selectedProxyNodes) { error ->
+                if (!isCurrent(sessionId)) return@execute
+                val hostDns = SystemDnsResolver.resolve(applicationContext)
+                val tunStack = store.tunStack
+                val ipv6Guard = store.ipv6GuardEnabled
+                core.setup(
+                    applicationInfo.nativeLibraryDir,
+                    profile.parentFile!!.absolutePath,
+                    Build.VERSION.SDK_INT,
+                    store.selectedProxyNodes
+                ) { error ->
                     main.post {
                         if (!isCurrent(sessionId)) return@post
                         if (!error.isNullOrEmpty()) {
+                            CoreLogBuffer.record("SETUP", "quickSetup failed: $error")
                             fail(VpnFailurePolicy.fromSetup(error), sessionId)
                         } else {
-                            establishTun(sessionId)
+                            // Sync host DNS immediately after Clash.load/quickSetup so proxy
+                            // server hostnames resolve on Android (which lacks /etc/resolv.conf).
+                            core.updateSystemDns(hostDns)
+                            establishTun(sessionId, tunStack, ipv6Guard)
                         }
                     }
                 }
             } catch (error: Throwable) {
+                CoreLogBuffer.record("SETUP", "Exception: ${error.javaClass.simpleName}")
                 main.post { fail(VpnFailurePolicy.fromException(error, "SETUP"), sessionId) }
             }
-        }, "kidstubetv-mihomo-init").start()
+        }
     }
 
-    private fun isCurrent(sessionId: Long): Boolean =
-        sessions.current(sessionId)
+    private fun isCurrent(sessionId: Long): Boolean = sessions.current(sessionId)
 
     /** Only our app enters the VPN; an empty allowlist would route all apps. */
-    private fun appOnlyBuilder(): Builder = Builder()
-        .setSession("KidsTubeTV")
-        .setMtu(core.tunMtu)
-        .addAddress(core.tunAddress, 30)
-        .addRoute("0.0.0.0", 0)
-        .addDnsServer(core.tunDns)
-        .addAllowedApplication(AppOnlyVpnScope.allowedPackage(packageName))
+    private fun appOnlyBuilder(enableIpv6: Boolean): Builder = Builder().apply {
+        setSession("KidsTubeTV")
+        setMtu(core.tunMtu)
+        addAddress(core.tunAddress, 30)
+        addRoute("0.0.0.0", 0)
+        addDnsServer(core.tunDns)
+        if (enableIpv6) {
+            addAddress(core.tunAddressIpv6, 126)
+            addRoute("::", 0)
+            addDnsServer(core.tunDnsIpv6)
+        }
+        addAllowedApplication(AppOnlyVpnScope.allowedPackage(packageName))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setMetered(false)
+        }
+    }
 
-    private fun establishTun(sessionId: Long) {
+    private fun establishTun(sessionId: Long, tunStack: String, enableIpv6: Boolean) {
         if (!isCurrent(sessionId)) return
         try {
-            val builder = appOnlyBuilder()
-
+            val builder = appOnlyBuilder(enableIpv6)
             val pfd = builder.establish() ?: error("System refused to establish VPN")
-            // libmihomo-android owns this detached FD once startTun is called.
-            // A failed or throwing native start may have partially installed
-            // socket hooks; stopTun must run even when no READY state was set.
             val fd = pfd.detachFd()
             tunAttempted = true
-            check(core.startTun(fd, tunCallbacks(sessionId))) {
+            check(core.startTun(fd, tunStack, enableIpv6, tunCallbacks(sessionId))) {
                 "Native proxy core refused the TUN descriptor"
             }
             tunStarted = true
-            ProxyStatus.update(this, ProxyStatus.Phase.READY, "VPN_TUN_ESTABLISHED：隧道启动成功，等待接口检测")
+            registerNetworkObserver()
+            CoreLogBuffer.record("VPN", "TUN ready (stack=$tunStack, ipv6Guard=$enableIpv6)")
+            ProxyStatus.update(this, ProxyStatus.Phase.READY, "VPN_TUN_ESTABLISHED：隧道已连接（$tunStack）")
             ProxyNetworkHealth.check(applicationContext)
-            // Check immediately, then keep checking while this VPN remains
-            // active. Installed YAML takes effect on the next VPN start.
             main.removeCallbacks(subscriptionPoll)
             main.post(subscriptionPoll)
         } catch (error: Throwable) {
+            CoreLogBuffer.record("TUN", "establishTun failed: ${error.javaClass.simpleName}")
             fail(VpnFailurePolicy.fromException(error, "TUN"), sessionId)
+        }
+    }
+
+    private fun registerNetworkObserver() {
+        unregisterNetworkObserver()
+        runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                    core.updateSystemDns(SystemDnsResolver.resolve(applicationContext))
+                }
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    val servers = SystemDnsResolver.normalizeDnsList(
+                        linkProperties.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') }
+                    )
+                    core.updateSystemDns(servers)
+                }
+            }
+            cm.registerNetworkCallback(request, cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkObserver() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
         }
     }
 
@@ -140,8 +207,8 @@ class KidsVpnService : VpnService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("KidsTubeTV proxy")
-            .setContentText("Only KidsTubeTV uses this VPN")
+            .setContentTitle("KidsTubeTV 应用专属代理")
+            .setContentText("仅 KidsTubeTV 使用内置 Mihomo 隧道")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(open)
             .setOngoing(true)
@@ -152,12 +219,14 @@ class KidsVpnService : VpnService() {
     private fun fail(message: String, sessionId: Long) {
         if (!isCurrent(sessionId)) return
         failed = true
+        CoreLogBuffer.record("ERROR", message)
         ProxyStatus.update(this, ProxyStatus.Phase.ERROR, message)
         stopNow()
     }
 
     private fun stopNow() {
         main.removeCallbacks(subscriptionPoll)
+        unregisterNetworkObserver()
         if (!sessions.stop()) {
             stopSelf()
             return
@@ -172,7 +241,8 @@ class KidsVpnService : VpnService() {
             ProxyStatus.update(this, ProxyStatus.Phase.ERROR,
                 "VPN_CLEANUP_FAILED：原生网络资源清理失败")
         } else if (!failed) {
-            ProxyStatus.update(this, ProxyStatus.Phase.OFF, "Disconnected")
+            CoreLogBuffer.record("VPN", "Disconnected cleanly")
+            ProxyStatus.update(this, ProxyStatus.Phase.OFF, "已断开")
         }
         ProxyNetworkHealth.reset(this)
         stopForeground(true)
@@ -199,6 +269,7 @@ class KidsVpnService : VpnService() {
         const val ACTION_STOP = "dev.kidstubetv.action.STOP_PROXY"
         private const val CHANNEL_ID = "kidstubetv_proxy"
         private const val NOTIFICATION_ID = 17
+        private const val MAX_CONSECUTIVE_PROTECT_FAILURES = 5
 
         fun start(context: android.content.Context) {
             val intent = Intent(context, KidsVpnService::class.java).setAction(ACTION_START)
@@ -207,8 +278,6 @@ class KidsVpnService : VpnService() {
         }
 
         fun stop(context: android.content.Context) {
-            // stopService is permitted while our Activity is backgrounded and
-            // does not create another foreground Service to deliver STOP.
             context.stopService(Intent(context, KidsVpnService::class.java))
         }
     }

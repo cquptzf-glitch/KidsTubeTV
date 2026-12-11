@@ -2,15 +2,13 @@ package dev.kidstubetv.proxy
 
 import android.content.Context
 import android.content.Intent
+import dev.kidstubetv.AppContainer
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * Best-effort connectivity check for the current app-only Android VPN.
- *
- * "READY" means that a TUN exists. "ONLINE" adds a successful HTTPS probe,
- * while two consecutive failures mark the VPN as unreachable. The check cannot
- * certify absence of DNS/IPv6 leaks or replace device-level VPN lockdown.
+ * Uses AppContainer.ioExecutor instead of spawning raw Threads.
  */
 object ProxyNetworkHealth {
     const val ACTION_CHANGED = "dev.kidstubetv.proxy.HEALTH_CHANGED"
@@ -42,24 +40,32 @@ object ProxyNetworkHealth {
         val app = context.applicationContext
         if (ProxyStatus.phase != ProxyStatus.Phase.READY) return
         val sessionId = sessions.begin() ?: return
-        Thread({
+        AppContainer.ioExecutor.execute {
             var reachable = false
+            var latencyMs = -1L
             try {
-                // Public HTTPS network probe, not a subscription or account request.
+                val started = System.currentTimeMillis()
                 val conn = URL("https://www.gstatic.com/generate_204")
                     .openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 5500
                 conn.readTimeout = 5500
                 conn.useCaches = false
-                try { reachable = conn.responseCode == 204 } finally { conn.disconnect() }
-            } catch (_: Exception) {
+                try {
+                    reachable = conn.responseCode == 204
+                    latencyMs = System.currentTimeMillis() - started
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                CoreLogBuffer.record("HEALTH", "Probe exception: ${e.javaClass.simpleName}")
                 reachable = false
             } finally {
                 if (sessions.complete(sessionId) &&
                     ProxyStatus.phase == ProxyStatus.Phase.READY) {
                     if (reachable) {
                         synchronized(this) { failures = 0 }
+                        CoreLogBuffer.record("HEALTH", "generate_204 OK (${latencyMs}ms)")
                         update(app, State.ONLINE, "")
                     } else {
                         val count = synchronized(this) { ++failures }
@@ -69,6 +75,6 @@ object ProxyNetworkHealth {
                     }
                 }
             }
-        }, "kids-vpn-health-check").start()
+        }
     }
 }

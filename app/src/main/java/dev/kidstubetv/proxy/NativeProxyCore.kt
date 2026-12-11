@@ -6,8 +6,13 @@ package dev.kidstubetv.proxy
  */
 internal interface NativeProxyCore {
     val tunAddress: String
+    val tunAddressIpv6: String
     val tunDns: String
-    val tunMtu: Int get() = 1400
+    val tunDnsIpv6: String
+    val tunMtu: Int get() = 9000
+
+    fun updateSystemDns(servers: List<String>)
+
     fun setup(
         nativeLibraryDirectory: String,
         configDirectory: String,
@@ -15,8 +20,15 @@ internal interface NativeProxyCore {
         selected: Map<String, String>,
         done: (String?) -> Unit
     )
+
     /** Return false if the core rejects the TUN descriptor. */
-    fun startTun(fd: Int, callbacks: NativeTunCallbacks): Boolean
+    fun startTun(
+        fd: Int,
+        stack: String = "gvisor",
+        enableIpv6: Boolean = true,
+        callbacks: NativeTunCallbacks
+    ): Boolean
+
     fun stopTun()
 }
 

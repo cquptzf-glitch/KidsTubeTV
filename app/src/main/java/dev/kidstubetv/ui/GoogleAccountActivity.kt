@@ -406,4 +406,9 @@ class GoogleAccountActivity : Activity() {
         challengeDialog?.dismiss()
         super.onDestroy()
     }
+
+    override fun finish() {
+        super.finish()
+        UiMotion.applyTransition(this)
+    }
 }

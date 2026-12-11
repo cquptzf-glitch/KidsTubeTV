@@ -106,7 +106,14 @@ class ProxyActivity : Activity() {
                     if (isFinishing || isDestroyed || !ParentSession.authorized() ||
                         !selectionRequests.isCurrent(ticket)) return@testNode
                     state.text = result.fold(
-                        { "当前节点延迟：$it ms" },
+                        { raw ->
+                            val ms = runCatching {
+                                val trimmed = raw.trim()
+                                if (trimmed.startsWith("{")) org.json.JSONObject(trimmed).optInt("value", -1)
+                                else trimmed.toIntOrNull() ?: -1
+                            }.getOrDefault(-1)
+                            if (ms > 0) "当前节点延迟：$ms ms" else "当前节点超时或不可达，建议切换其他节点"
+                        },
                         { "测速失败，请检查当前节点或网络" }
                     )
                 }
@@ -184,5 +191,10 @@ class ProxyActivity : Activity() {
                 bottomMargin = TvUi.dp(this@ProxyActivity, 9)
             })
         }
+    }
+
+    override fun finish() {
+        super.finish()
+        UiMotion.applyTransition(this)
     }
 }

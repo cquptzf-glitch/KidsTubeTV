@@ -39,8 +39,6 @@ class ProfileValidationService : Service() {
                             putInt(ERROR_KIND, error?.ordinal ?: -1)
                         })
                 }
-                // This service process must never outlive its one-time config
-                // verification or retain temporary Mihomo listeners.
                 main.postDelayed({
                     stopSelf(startId)
                     Process.killProcess(Process.myPid())
@@ -61,6 +59,11 @@ class ProfileValidationService : Service() {
                 require(File(home, "config.yaml").isFile) { "missing config.yaml" }
                 Clash.load(applicationInfo.nativeLibraryDir)
                 Clash.assertReady()
+                // Inject host DNS before quickSetup so Mihomo does not stall on DNS init.
+                runCatching {
+                    val hostDns = SystemDnsResolver.resolve(applicationContext)
+                    if (hostDns.isNotEmpty()) Clash.updateDNS(hostDns.joinToString(","))
+                }
                 val init = JSONObject()
                     .put("home-dir", home.absolutePath)
                     .put("version", Build.VERSION.SDK_INT)

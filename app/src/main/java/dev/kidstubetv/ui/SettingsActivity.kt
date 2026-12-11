@@ -140,7 +140,7 @@ class SettingsActivity : Activity() {
                     TvUi.dp(this@SettingsActivity, 18),
                     TvUi.dp(this@SettingsActivity, 13),
                     TvUi.dp(this@SettingsActivity, 12))
-                setBackgroundColor(0xFF142630.toInt())
+                setBackgroundColor(TvUi.bgElevated)
             }
             root.addView(rail, LinearLayout.LayoutParams(TvUi.dp(this, 205), -1))
             rail.addView(TvUi.label(this, "◈ KidsTubeTV", 20f, true))
@@ -324,6 +324,7 @@ class SettingsActivity : Activity() {
             mobileBackButton.text = if (overview) "‹ 首页" else "‹ 概览"
         }
         scroller.scrollTo(0, 0)
+        UiMotion.fadeInContent(content)
         wireTvFocus(moveFocus)
     }
 
@@ -638,15 +639,39 @@ class SettingsActivity : Activity() {
             "检查应用 VPN、Google HTTPS 与 API") {
             startActivity(Intent(this, DiagnosticsActivity::class.java))
         }
-        DenseSettingsUi.line(this, connection, "应用网络保护", "仅代理 KidsTubeTV")
+        DenseSettingsUi.line(this, connection, "应用网络保护", "进入开启 · 退出关闭 · 仅代理 KidsTubeTV")
         DenseSettingsUi.line(this, connection, "其他应用", "继续使用设备原来的网络")
 
         networkAdvanced = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        expandButton(panel, "高级网络工具", networkAdvanced)
+        expandButton(panel, "高级网络工具（默认已优化，一般无需修改）", networkAdvanced)
         panel.addView(networkAdvanced)
+        action(networkAdvanced, "TUN 协议栈：" + store.tunStack,
+            "默认 gvisor 用户态栈（最兼容 Android TV），切换后重连生效") {
+            val options = arrayOf("gvisor（推荐，兼容 Android TV）", "mixed（混合栈）", "system（系统栈）")
+            val values = arrayOf("gvisor", "mixed", "system")
+            val current = values.indexOf(store.tunStack).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("选择 Mihomo TUN 协议栈")
+                .setSingleChoiceItems(options, current) { dialog, idx ->
+                    store.tunStack = values[idx]
+                    dialog.dismiss()
+                    networkDetail.text = "已设置 TUN 协议栈为 ${store.tunStack}，下次连接生效"
+                    refreshSummaries()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        action(networkAdvanced, "IPv6 防泄漏接管：" + if (store.ipv6GuardEnabled) "已开启" else "已关闭",
+            "默认开启，防止双栈 Wi-Fi 绕过 IPv4 隧道直连导致超时") {
+            store.ipv6GuardEnabled = !store.ipv6GuardEnabled
+            networkDetail.text = if (store.ipv6GuardEnabled)
+                "已开启 IPv6 接管与 DNS 同步，重连 VPN 生效"
+            else "已关闭 IPv6 接管，重连 VPN 生效"
+            refreshSummaries()
+        }
         action(networkAdvanced, "重启应用网络",
             "更换配置后重新建立本应用连接") { restartVpnFromParent() }
         action(networkAdvanced, "恢复上一次配置",
@@ -1465,5 +1490,10 @@ class SettingsActivity : Activity() {
         private const val REQUEST_VPN_PERMISSION = 919
         private const val REQUEST_SUBSCRIPTION = 920
         private const val SAVED_SECTION = "settings_section"
+    }
+
+    override fun finish() {
+        super.finish()
+        UiMotion.applyTransition(this)
     }
 }
