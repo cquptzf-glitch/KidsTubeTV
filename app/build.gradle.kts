@@ -21,11 +21,17 @@ android {
             "KidsTubeTV" else "KidsTubeTV 测试版"
         minSdk = 28
         targetSdk = 32 // Sideload-first TV build; target SDK upgrades audited separately
-        versionCode = System.getenv("KIDSTUBE_VERSION_CODE")?.toIntOrNull() ?: 2
-        versionName = System.getenv("KIDSTUBE_VERSION_NAME") ?: "0.2.0"
+        versionCode = System.getenv("KIDSTUBE_VERSION_CODE")?.toIntOrNull() ?: 30
+        versionName = System.getenv("KIDSTUBE_VERSION_NAME") ?: "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
+        // Enable both V1 (JAR) and V2 signatures so customized Android TV ROMs
+        // never reject APKs with "软件包无效 / 无签名证书".
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         val previewKeystore = System.getenv("KIDSTUBE_PREVIEW_KEYSTORE_FILE")
         if (!previewKeystore.isNullOrBlank()) {
             create("previewStable") {
@@ -33,6 +39,8 @@ android {
                 storePassword = System.getenv("KIDSTUBE_PREVIEW_STORE_PASSWORD")
                 keyAlias = System.getenv("KIDSTUBE_PREVIEW_KEY_ALIAS")
                 keyPassword = System.getenv("KIDSTUBE_PREVIEW_KEY_PASSWORD")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
         val keystore = System.getenv("KIDSTUBE_KEYSTORE_FILE")
@@ -42,6 +50,8 @@ android {
                 storePassword = System.getenv("KIDSTUBE_STORE_PASSWORD")
                 keyAlias = System.getenv("KIDSTUBE_KEY_ALIAS")
                 keyPassword = System.getenv("KIDSTUBE_KEY_PASSWORD")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
@@ -54,7 +64,10 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfigs.findByName("production")?.let { signingConfig = it }
+            // Always sign release APKs (production key when configured, else debug fallback)
+            // so assembleRelease never outputs an un-installable unsigned APK.
+            signingConfig = signingConfigs.findByName("production")
+                ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

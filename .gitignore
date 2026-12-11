@@ -15,4 +15,5 @@ app/libs/
 secrets/
 *.yaml
 *.yml
+!.github/workflows/*.yml
 *.env

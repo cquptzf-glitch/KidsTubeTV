@@ -577,7 +577,7 @@ class PlayerActivity : Activity() {
                     return true
                 }
             }
-        } else if (code == KeyEvent.KEYCODE_BACK) {
+        } else if (code == KeyEvent.KEYCODE_BACK && !handheld) {
             setControlsVisible(false)
             return true
         } else if (code == KeyEvent.KEYCODE_DPAD_LEFT ||
@@ -589,9 +589,9 @@ class PlayerActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    @Deprecated("Back hides controls before leaving the player")
+    @Deprecated("Back hides controls on TV before leaving the player")
     override fun onBackPressed() {
-        if (controlsVisible) setControlsVisible(false)
+        if (!handheld && controlsVisible) setControlsVisible(false)
         else super.onBackPressed()
     }
 

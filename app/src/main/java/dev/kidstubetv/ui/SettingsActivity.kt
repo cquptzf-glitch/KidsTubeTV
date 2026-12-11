@@ -107,6 +107,8 @@ class SettingsActivity : Activity() {
     private lateinit var searchTile: SettingsActionTile
     private lateinit var autoplayTile: SettingsActionTile
     private lateinit var vpnTile: SettingsActionTile
+    private lateinit var tunStackTile: SettingsActionTile
+    private lateinit var ipv6GuardTile: SettingsActionTile
     private val uiHandler = Handler(Looper.getMainLooper())
     private var screenStarted = false
     private val subscriptionProbeRequests = LatestResultGate()
@@ -648,7 +650,7 @@ class SettingsActivity : Activity() {
         }
         expandButton(panel, "高级网络工具（默认已优化，一般无需修改）", networkAdvanced)
         panel.addView(networkAdvanced)
-        action(networkAdvanced, "TUN 协议栈：" + store.tunStack,
+        tunStackTile = action(networkAdvanced, "TUN 协议栈：" + store.tunStack,
             "默认 gvisor 用户态栈（最兼容 Android TV），切换后重连生效") {
             val options = arrayOf("gvisor（推荐，兼容 Android TV）", "mixed（混合栈）", "system（系统栈）")
             val values = arrayOf("gvisor", "mixed", "system")
@@ -664,7 +666,7 @@ class SettingsActivity : Activity() {
                 .setNegativeButton("取消", null)
                 .show()
         }
-        action(networkAdvanced, "IPv6 防泄漏接管：" + if (store.ipv6GuardEnabled) "已开启" else "已关闭",
+        ipv6GuardTile = action(networkAdvanced, "IPv6 防泄漏接管：" + if (store.ipv6GuardEnabled) "已开启" else "已关闭",
             "默认开启，防止双栈 Wi-Fi 绕过 IPv4 隧道直连导致超时") {
             store.ipv6GuardEnabled = !store.ipv6GuardEnabled
             networkDetail.text = if (store.ipv6GuardEnabled)
@@ -861,6 +863,12 @@ class SettingsActivity : Activity() {
             store.approvedVideoIds.size + " 个视频 · 每日 " + store.dailyLimitMinutes + " 分钟"
         searchTile.setTitle("允许搜索  " + if (store.searchAllowed) "● 已开启" else "○ 已关闭")
         autoplayTile.setTitle("自动播放下一集  " + if (store.autoplayNext) "● 已开启" else "○ 已关闭")
+        if (::tunStackTile.isInitialized) {
+            tunStackTile.setTitle("TUN 协议栈：" + store.tunStack)
+        }
+        if (::ipv6GuardTile.isInitialized) {
+            ipv6GuardTile.setTitle("IPv6 防泄漏接管：" + if (store.ipv6GuardEnabled) "● 已开启" else "○ 已关闭")
+        }
         val state = when (ProxyStatus.phase) {
             ProxyStatus.Phase.OFF -> "○ 未连接"
             ProxyStatus.Phase.STARTING -> "◌ 正在连接…"

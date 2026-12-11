@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var drawerHost: ScrollView
     private val screen by lazy { UiDevice.dimensions(this) }
     private var drawerFocus: View? = null
+    private val pillButtons = mutableListOf<Pair<String, android.widget.Button>>()
     private var showCollectionKey = "home"
     private var nextRequest = 0
     private val catalogExecutor = Executors.newSingleThreadExecutor { job ->
@@ -226,10 +227,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val pillButtons = mutableListOf<Pair<String, android.widget.Button>>()
-        fun highlightPill(activeKey: String) {
-            pillButtons.forEach { (k, b) -> TvUi.stylePill(b, k == activeKey) }
-        }
+        pillButtons.clear()
         listOf(
             Triple("home", "首页") { highlightPill("home"); loadDefault(force = true) },
             Triple("songs", "英语儿歌") { highlightPill("songs"); loadCollection("songs", "英语儿歌") { YouTubeRepository(settings).categoryFeed("English nursery rhymes preschool") } },
@@ -487,6 +485,7 @@ class MainActivity : Activity() {
         val reuseOldView = preserveExisting && renderedCollectionKey == key &&
             showCollectionKey == key && list.childCount > 0
         showCollectionKey = key
+        highlightPill(if (key.startsWith("channel-")) "channels" else key)
         refreshCurrentSection = { loadCollection(key, name, true, loader) }
         if (!settings.ready) {
             showPlaceholder()
@@ -627,13 +626,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun heroShape(focused: Boolean) = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR,
-        intArrayOf(0xFF21463F.toInt(), 0xFF2C5360.toInt(), 0xFF24364A.toInt())
-    ).apply {
-        cornerRadius = TvUi.dp(this@MainActivity, 22).toFloat()
-        setStroke(TvUi.dp(this@MainActivity, if (focused) 4 else 1),
-            if (focused) TvUi.warm else 0xFF567A75.toInt())
+    private fun highlightPill(activeKey: String) {
+        pillButtons.forEach { (k, b) -> TvUi.stylePill(b, k == activeKey) }
     }
 
     private fun openVideo(ids: ArrayList<String>, index: Int) {

@@ -15,8 +15,8 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import dev.kidstubetv.AppContainer
-import dev.kidstubetv.data.SettingsStore
 import dev.kidstubetv.ui.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -91,7 +91,7 @@ class KidsVpnService : VpnService() {
     private fun startCoreAsync(sessionId: Long) {
         AppContainer.ioExecutor.execute {
             try {
-                val store = SettingsStore(applicationContext)
+                val store = AppContainer.settings(applicationContext)
                 val profile = store.profileFile
                 require(profile.isFile) { "Missing Mihomo profile. Import in Parent Settings." }
                 if (!isCurrent(sessionId)) return@execute
@@ -146,14 +146,16 @@ class KidsVpnService : VpnService() {
 
     private fun establishTun(sessionId: Long, tunStack: String, enableIpv6: Boolean) {
         if (!isCurrent(sessionId)) return
+        var detachedFd = -1
         try {
             val builder = appOnlyBuilder(enableIpv6)
             val pfd = builder.establish() ?: error("System refused to establish VPN")
-            val fd = pfd.detachFd()
+            detachedFd = pfd.detachFd()
             tunAttempted = true
-            check(core.startTun(fd, tunStack, enableIpv6, tunCallbacks(sessionId))) {
+            check(core.startTun(detachedFd, tunStack, enableIpv6, tunCallbacks(sessionId))) {
                 "Native proxy core refused the TUN descriptor"
             }
+            detachedFd = -1 // Ownership transferred to native Mihomo core.
             tunStarted = true
             registerNetworkObserver()
             CoreLogBuffer.record("VPN", "TUN ready (stack=$tunStack, ipv6Guard=$enableIpv6)")
@@ -162,6 +164,9 @@ class KidsVpnService : VpnService() {
             main.removeCallbacks(subscriptionPoll)
             main.post(subscriptionPoll)
         } catch (error: Throwable) {
+            if (detachedFd >= 0) {
+                runCatching { ParcelFileDescriptor.adoptFd(detachedFd).close() }
+            }
             CoreLogBuffer.record("TUN", "establishTun failed: ${error.javaClass.simpleName}")
             fail(VpnFailurePolicy.fromException(error, "TUN"), sessionId)
         }
@@ -178,13 +183,11 @@ class KidsVpnService : VpnService() {
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     runCatching { setUnderlyingNetworks(arrayOf(network)) }
-                    core.updateSystemDns(SystemDnsResolver.resolve(applicationContext))
+                    val props = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                    core.updateSystemDns(SystemDnsResolver.resolveFromLinkProperties(props))
                 }
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    val servers = SystemDnsResolver.normalizeDnsList(
-                        linkProperties.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') }
-                    )
-                    core.updateSystemDns(servers)
+                    core.updateSystemDns(SystemDnsResolver.resolveFromLinkProperties(linkProperties))
                 }
             }
             cm.registerNetworkCallback(request, cb)

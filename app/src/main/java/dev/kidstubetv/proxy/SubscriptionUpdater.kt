@@ -1,7 +1,7 @@
 package dev.kidstubetv.proxy
 
 import android.content.Context
-import dev.kidstubetv.data.SettingsStore
+import dev.kidstubetv.AppContainer
 import dev.kidstubetv.data.SubscriptionClient
 import dev.kidstubetv.data.ProfileValidationClient
 
@@ -15,14 +15,14 @@ object SubscriptionUpdater {
 
     fun updateIfDue(context: Context) {
         val app = context.applicationContext
-        val settings = SettingsStore(app)
+        val settings = AppContainer.settings(app)
         if (!settings.autoRefreshDue || ProxyStatus.phase != ProxyStatus.Phase.READY) return
         if (!busy.tryAcquire()) return
 
-        Thread({
+        AppContainer.ioExecutor.execute {
             try {
-                val current = SettingsStore(app)
-                if (!current.autoRefreshDue || ProxyStatus.phase != ProxyStatus.Phase.READY) return@Thread
+                val current = AppContainer.settings(app)
+                if (!current.autoRefreshDue || ProxyStatus.phase != ProxyStatus.Phase.READY) return@execute
                 val url = current.subscriptionUrl
                 val revision = current.subscriptionRevision()
                 try {
@@ -45,6 +45,6 @@ object SubscriptionUpdater {
             } finally {
                 busy.release()
             }
-        }, "kids-subscription-auto-refresh").start()
+        }
     }
 }

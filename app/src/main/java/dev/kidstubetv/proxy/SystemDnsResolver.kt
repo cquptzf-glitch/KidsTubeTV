@@ -2,6 +2,7 @@ package dev.kidstubetv.proxy
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import java.net.Inet4Address
 import java.net.InetAddress
 
@@ -13,14 +14,18 @@ internal object SystemDnsResolver {
     val FALLBACK_DNS = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
 
     fun resolve(context: Context): List<String> {
-        val raw = runCatching {
+        val props = runCatching {
             val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
             val active = cm?.activeNetwork
-            val props = if (active != null) cm.getLinkProperties(active) else null
-            props?.dnsServers.orEmpty().mapNotNull { addr ->
-                formatAddress(addr)
-            }
-        }.getOrDefault(emptyList())
+            if (active != null) cm.getLinkProperties(active) else null
+        }.getOrNull()
+        return resolveFromLinkProperties(props)
+    }
+
+    fun resolveFromLinkProperties(props: LinkProperties?): List<String> {
+        val raw = props?.dnsServers.orEmpty().mapNotNull { addr ->
+            formatAddress(addr)
+        }
         return normalizeDnsList(raw)
     }
 

@@ -85,6 +85,6 @@ internal class LibMihomoCore : NativeProxyCore {
     override fun stopTun() {
         if (!Clash.isLoaded()) return
         Clash.stopTun()
-        Clash.setEventListener(null as InvokeInterface?)
+        Clash.setEventListener(InvokeInterface { })
     }
 }

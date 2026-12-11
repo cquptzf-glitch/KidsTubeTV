@@ -82,6 +82,7 @@ internal object TvUi {
         Button(ctx).apply {
             text = value
             isAllCaps = false
+            isSelected = active
             textSize = if (UiDevice.isHandheld(ctx)) 14f else 15f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(if (active) inkDark else TvUi.text)
@@ -91,12 +92,13 @@ internal object TvUi {
             minimumHeight = dp(ctx, 40)
             setOnClickListener { click() }
             setOnFocusChangeListener { v, focused ->
-                background = pillShape(ctx, active, focused)
+                background = pillShape(ctx, v.isSelected, focused)
                 UiMotion.animateFocus(v, focused, 1.05f, 6)
             }
         }
 
     fun stylePill(btn: Button, active: Boolean, focused: Boolean = btn.hasFocus()) {
+        btn.isSelected = active
         btn.setTextColor(if (active) inkDark else TvUi.text)
         btn.background = pillShape(btn.context, active, focused)
     }

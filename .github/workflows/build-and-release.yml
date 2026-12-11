@@ -1,0 +1,236 @@
+name: Build & Publish Version
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '版本号（如 0.3.0 或 0.3.1-beta.1；留空自动递增）'
+        required: false
+        default: ''
+      version_code:
+        description: 'Android versionCode（留空自动递增）'
+        required: false
+        default: ''
+      prerelease:
+        description: '标记为预发布版本（Pre-release）'
+        type: boolean
+        required: false
+        default: false
+      release_notes:
+        description: '自定义更新说明（可选，留空自动按提交记录生成）'
+        required: false
+        default: ''
+
+concurrency:
+  group: build-and-publish-version
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build_and_release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK platform
+        run: |
+          SDK_MANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MANAGER" --licenses >/dev/null || true
+          "$SDK_MANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Resolve version and validate tag
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXISTING_TAGS="$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '{print $2}' | sed 's#refs/tags/##')"
+
+          VERSION_NAME="${INPUT_VERSION_NAME#v}"
+          if [[ -z "$VERSION_NAME" ]]; then
+            if [[ "$INPUT_PRERELEASE" == "true" ]]; then
+              MAX_BETA=13
+              while IFS= read -r tag; do
+                if [[ "$tag" =~ ^v0\.3\.0-beta\.([0-9]+)$ ]]; then
+                  n="${BASH_REMATCH[1]}"
+                  (( n > MAX_BETA )) && MAX_BETA="$n"
+                fi
+              done <<< "$EXISTING_TAGS"
+              VERSION_NAME="0.3.0-beta.$((MAX_BETA + 1))"
+            else
+              if ! grep -Fxq "v0.3.0" <<< "$EXISTING_TAGS"; then
+                VERSION_NAME="0.3.0"
+              else
+                MAX_PATCH=0
+                while IFS= read -r tag; do
+                  if [[ "$tag" =~ ^v0\.3\.([0-9]+)$ ]]; then
+                    n="${BASH_REMATCH[1]}"
+                    (( n > MAX_PATCH )) && MAX_PATCH="$n"
+                  fi
+                done <<< "$EXISTING_TAGS"
+                VERSION_NAME="0.3.$((MAX_PATCH + 1))"
+              fi
+            fi
+          fi
+
+          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::Invalid version '$VERSION_NAME' (expected semver like 0.3.0 or 0.3.0-beta.14)."
+            exit 1
+          }
+
+          if grep -Fxq "v$VERSION_NAME" <<< "$EXISTING_TAGS"; then
+            echo "::error::Tag v$VERSION_NAME already exists. Leave version_name empty to auto-bump, or enter a new version."
+            exit 1
+          fi
+
+          VERSION_CODE="$INPUT_VERSION_CODE"
+          if [[ -z "$VERSION_CODE" ]]; then
+            VERSION_CODE="$((30 + GITHUB_RUN_NUMBER))"
+          fi
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Invalid version_code '$VERSION_CODE'."
+            exit 1
+          }
+
+          IS_PRERELEASE="$INPUT_PRERELEASE"
+          if [[ "$VERSION_NAME" == *"-beta"* || "$VERSION_NAME" == *"-rc"* || "$VERSION_NAME" == *"-alpha"* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "Publishing KidsTubeTV v$VERSION_NAME (versionCode=$VERSION_CODE, prerelease=$IS_PRERELEASE)"
+          echo "KIDSTUBE_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "KIDSTUBE_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "KIDSTUBE_IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_ENV"
+
+      - name: Configure signing mode (production or fallback)
+        env:
+          PROD_KS: ${{ secrets.KIDSTUBE_KEYSTORE_BASE64 }}
+          PROD_SP: ${{ secrets.KIDSTUBE_STORE_PASSWORD }}
+          PROD_KA: ${{ secrets.KIDSTUBE_KEY_ALIAS }}
+          PROD_KP: ${{ secrets.KIDSTUBE_KEY_PASSWORD }}
+          PREV_KS: ${{ secrets.KIDSTUBE_PREVIEW_KEYSTORE_BASE64 }}
+          PREV_SP: ${{ secrets.KIDSTUBE_PREVIEW_STORE_PASSWORD }}
+          PREV_KA: ${{ secrets.KIDSTUBE_PREVIEW_KEY_ALIAS }}
+          PREV_KP: ${{ secrets.KIDSTUBE_PREVIEW_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$PROD_KS" && -n "$PROD_SP" && -n "$PROD_KA" && -n "$PROD_KP" ]]; then
+            KS_FILE="$RUNNER_TEMP/kidstubetv-production.jks"
+            (umask 077; printf '%s' "$PROD_KS" | base64 --decode > "$KS_FILE")
+            echo "KIDSTUBE_KEYSTORE_FILE=$KS_FILE" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_STORE_PASSWORD=$PROD_SP" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_KEY_ALIAS=$PROD_KA" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_KEY_PASSWORD=$PROD_KP" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_BUILD_VARIANT=release" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_SIGNING_MODE=production-signed" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_EXPECTED_PACKAGE=dev.kidstubetv" >> "$GITHUB_ENV"
+            echo "Using production release signing key."
+          elif [[ -n "$PREV_KS" && -n "$PREV_SP" && -n "$PREV_KA" && -n "$PREV_KP" ]]; then
+            KS_FILE="$RUNNER_TEMP/kidstubetv-preview.jks"
+            (umask 077; printf '%s' "$PREV_KS" | base64 --decode > "$KS_FILE")
+            echo "KIDSTUBE_PREVIEW_KEYSTORE_FILE=$KS_FILE" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_PREVIEW_STORE_PASSWORD=$PREV_SP" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_PREVIEW_KEY_ALIAS=$PREV_KA" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_PREVIEW_KEY_PASSWORD=$PREV_KP" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_BUILD_VARIANT=debug" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_SIGNING_MODE=preview-stable-signed" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_EXPECTED_PACKAGE=dev.kidstubetv" >> "$GITHUB_ENV"
+            echo "::notice::Production signing secrets not configured; using preview signing key."
+          else
+            echo "KIDSTUBE_BUILD_VARIANT=debug" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_SIGNING_MODE=debug-signed-installable" >> "$GITHUB_ENV"
+            echo "KIDSTUBE_EXPECTED_PACKAGE=dev.kidstubetv" >> "$GITHUB_ENV"
+            echo "::notice::No signing secrets configured; building installable debug-signed APK (package: dev.kidstubetv)."
+          fi
+
+      - name: Audit UI action handlers and child screening hooks
+        run: python3 scripts/check-ui-wiring.py
+
+      - name: Download and verify pinned libmihomo AAR
+        run: bash scripts/fetch-mihomo.sh
+
+      - name: Lint, test and assemble APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$KIDSTUBE_BUILD_VARIANT" == "release" ]]; then
+            gradle --no-daemon :app:lintRelease :app:testReleaseUnitTest :app:assembleRelease
+            echo "KIDSTUBE_BUILT_APK=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            gradle --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+            echo "KIDSTUBE_BUILT_APK=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify APK signature, min SDK, ABIs and alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          BT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/36.0.0"
+          APK="$KIDSTUBE_BUILT_APK"
+          test -s "$APK"
+          mkdir -p dist/release
+          "$BT/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$APK" | tee dist/release/APK_SIGNATURE.txt
+          grep -q 'Verified using v1 scheme (JAR signing): true' dist/release/APK_SIGNATURE.txt
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' dist/release/APK_SIGNATURE.txt
+          "$BT/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -Fq "package: name='$KIDSTUBE_EXPECTED_PACKAGE'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -Fq "sdkVersion:'28'" "$RUNNER_TEMP/apk-badging.txt"
+          unzip -Z -1 "$APK" > "$RUNNER_TEMP/apk-files.txt"
+          for ABI in armeabi-v7a arm64-v8a; do
+            grep -q "^lib/$ABI/" "$RUNNER_TEMP/apk-files.txt"
+          done
+          "$BT/zipalign" -c -v 4 "$APK" >/dev/null
+          NAME="KidsTubeTV-v${KIDSTUBE_VERSION_NAME}-android9-${KIDSTUBE_SIGNING_MODE}.apk"
+          cp "$APK" "dist/release/$NAME"
+          cat > dist/release/LIBMIHOMO-SOURCE-INFO.txt <<'INFO'
+          Upstream: https://github.com/oviron/libmihomo-android
+          Artifact: libmihomo-android-v0.3.13.aar
+          Version: v0.3.13
+          SHA-256: c6c2787e5dd888a8f9193501506dfa3a4f8a38fbd51adefccf67d84d0c8e0fb5
+          License: GPL-3.0 (review upstream dependencies before redistribution)
+          INFO
+          (cd dist/release && sha256sum "$NAME" > SHA256SUMS.txt)
+          {
+            echo "APK: $NAME"
+            echo "Version: v${KIDSTUBE_VERSION_NAME} (versionCode: ${KIDSTUBE_VERSION_CODE})"
+            echo "Application ID: $KIDSTUBE_EXPECTED_PACKAGE"
+            echo "Signing Mode: $KIDSTUBE_SIGNING_MODE"
+            echo "Minimum Android: 9 (API 28)"
+            echo "ABIs: armeabi-v7a, arm64-v8a"
+            cat dist/release/SHA256SUMS.txt
+            grep '^Signer #1 certificate SHA-256 digest:' dist/release/APK_SIGNATURE.txt
+          } > dist/release/APK_INSTALL_INFO.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KidsTubeTV-v${{ env.KIDSTUBE_VERSION_NAME }}
+          path: dist/release/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.KIDSTUBE_VERSION_NAME }}
+          target_commitish: ${{ github.sha }}
+          name: KidsTubeTV v${{ env.KIDSTUBE_VERSION_NAME }}
+          prerelease: ${{ env.KIDSTUBE_IS_PRERELEASE == 'true' }}
+          draft: false
+          generate_release_notes: ${{ inputs.release_notes == '' }}
+          body: ${{ inputs.release_notes }}
+          files: |
+            dist/release/*.apk
+            dist/release/SHA256SUMS.txt
+            dist/release/APK_SIGNATURE.txt
+            dist/release/APK_INSTALL_INFO.txt
+            dist/release/LIBMIHOMO-SOURCE-INFO.txt

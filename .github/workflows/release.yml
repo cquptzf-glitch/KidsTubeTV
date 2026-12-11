@@ -69,6 +69,7 @@ jobs:
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           "$BT/apksigner" verify --min-sdk-version 28 --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/signature.txt"
+          grep -q 'Verified using v1 scheme (JAR signing): true' "$RUNNER_TEMP/signature.txt"
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"
           "$BT/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
           grep -Fq "package: name='dev.kidstubetv'" "$RUNNER_TEMP/apk-badging.txt"
